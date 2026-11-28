@@ -28,12 +28,51 @@ from polarskip_dino import (
 from polarskip_dino.dataset import RadarHDDataset
 
 
+def load_pcd_xy(path: Path) -> np.ndarray:
+    """Fast reader for RadarHD official binary/ASCII LiDAR .pcd files (x, y in meters)."""
+    raw = path.read_bytes()
+    marker = b"\nDATA "
+    idx = raw.find(marker)
+    if idx < 0:
+        raise ValueError(f"Invalid PCD header in {path}")
+    eol = raw.find(b"\n", idx + 1)
+    header = raw[:eol].decode("ascii", errors="ignore").splitlines()
+    data_mode = raw[idx + 6 : eol].decode("ascii").strip()
+    n_pts = 0
+    fields, sizes, types = [], [], []
+    for line in header:
+        if line.startswith("POINTS "):
+            n_pts = int(line.split()[1])
+        elif line.startswith("FIELDS "):
+            fields = line.split()[1:]
+        elif line.startswith("SIZE "):
+            sizes = [int(x) for x in line.split()[1:]]
+        elif line.startswith("TYPE "):
+            types = line.split()[1:]
+    if n_pts == 0:
+        return np.empty((0, 2), dtype=np.float32)
+    body = raw[eol + 1 :]
+    if data_mode == "binary":
+        dt_map = {("F", 4): "<f4", ("F", 8): "<f8", ("I", 4): "<i4", ("U", 4): "<u4", ("U", 1): "u1"}
+        dt = np.dtype([(f, dt_map[(t, s)]) for f, s, t in zip(fields, sizes, types)])
+        arr = np.frombuffer(body, dtype=dt, count=n_pts)
+        return np.column_stack([arr["x"], arr["y"]]).astype(np.float32)
+    arr = np.fromstring(body.decode("ascii"), sep=" ", dtype=np.float32).reshape(n_pts, len(fields))
+    return arr[:, :2].astype(np.float32)
+
+
 @torch.no_grad()
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate PolarSkip-DINO on RadarHD")
     parser.add_argument("--config", type=str, default=str(REPO_ROOT / "configs/radarhd.yaml"))
     parser.add_argument("--checkpoint", type=str, required=True)
     parser.add_argument("--data-root", type=str, default=None)
+    parser.add_argument(
+        "--gt-pcd-dir",
+        type=str,
+        default=None,
+        help="Optional directory of official RadarHD LiDAR .pcd ground truth (120_{sid}_label.pcd) used in Table I; falls back to L_{sid}.png if omitted",
+    )
     parser.add_argument("--dino-weights", type=str, default=None)
     parser.add_argument("--dinov3-repo", type=str, default=None)
     parser.add_argument("--variant", choices=["full", "lite"], default="full")
@@ -45,7 +84,9 @@ def main() -> None:
         help="JSON list of held-out dev sample IDs to exclude (default: paper's 500 dev IDs -> 18,075 test frames)",
     )
     parser.add_argument("--include-all-test", action="store_true", help="Evaluate all 18,575 test frames without exclusion")
-    parser.add_argument("--budget-frac", type=float, default=None, help="0.35 (default) or 0.25 (compact)")
+    parser.add_argument("--tau-hi", type=float, default=None, help="Override dual-tier main-pool threshold (default from config)")
+    parser.add_argument("--tau-lo", type=float, default=None, help="Override dual-tier weak-band threshold (default from config)")
+    parser.add_argument("--budget-frac", type=float, default=None, help="0.35 (default), 0.25 (compact), or 0.40 (train-val locked)")
     parser.add_argument("--max-samples", type=int, default=None, help="Optional subset size for quick check")
     parser.add_argument("--output-json", type=str, default=None)
     args = parser.parse_args()
@@ -55,7 +96,11 @@ def main() -> None:
     dino_weights = args.dino_weights or cfg["model"]["dino_weights"]
     dinov3_repo = args.dinov3_repo or cfg["model"].get("dinov3_repo")
     rcfg = cfg["readout"]
+    tau_hi = args.tau_hi if args.tau_hi is not None else float(rcfg["tau_hi"])
+    tau_lo = args.tau_lo if args.tau_lo is not None else float(rcfg["tau_lo"])
     budget_frac = args.budget_frac if args.budget_frac is not None else float(rcfg["budget_frac"])
+    gt_pcd_dir = Path(args.gt_pcd_dir) if args.gt_pcd_dir else None
+    gt_source = "official_gt_pcd" if gt_pcd_dir is not None else "polar_lidar_png"
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     use_fp16 = (args.precision == "fp16") and (device.type == "cuda")
@@ -83,7 +128,10 @@ def main() -> None:
     if not args.include_all_test and args.exclude_ids_json and Path(args.exclude_ids_json).is_file():
         exclude_ids = json.loads(Path(args.exclude_ids_json).read_text(encoding="utf-8"))
     dataset = RadarHDDataset(data_root=data_root, split="test", exclude_ids=exclude_ids, max_samples=args.max_samples)
-    print(f"[Eval] Loaded {len(dataset)} RadarHD test frames | checkpoint={Path(args.checkpoint).name} | d={budget_frac} | precision={args.precision}")
+    print(
+        f"[Eval] Loaded {len(dataset)} RadarHD test frames | checkpoint={Path(args.checkpoint).name} "
+        f"| tau=({tau_hi},{tau_lo}) d={budget_frac} | gt={gt_source} | precision={args.precision}"
+    )
 
     t0 = time.monotonic()
     all_metrics = []
@@ -97,14 +145,17 @@ def main() -> None:
         pred_pts = dual_tier_readout(
             prob,
             sample_id=sid,
-            tau_hi=float(rcfg["tau_hi"]),
-            tau_lo=float(rcfg["tau_lo"]),
+            tau_hi=tau_hi,
+            tau_lo=tau_lo,
             budget_frac=budget_frac,
             weak_frac=float(rcfg["weak_frac"]),
             max_points=int(rcfg["max_points"]),
             roi_mask=geom.m_roi_256_np,
         )
-        gt_pts = polar_lidar_to_points(item["lidar_u8"])
+        if gt_pcd_dir is not None:
+            gt_pts = load_pcd_xy(gt_pcd_dir / f"120_{sid}_label.pcd")
+        else:
+            gt_pts = polar_lidar_to_points(item["lidar_u8"])
         m = compute_pointcloud_metrics(pred_pts, gt_pts, thresholds=(0.20, 0.10, 0.05), far_range_m=6.0)
         if len(gt_pts) > 0:
             m["empty_pred"] = int(len(pred_pts) == 0)
@@ -120,6 +171,9 @@ def main() -> None:
     summary = {
         "checkpoint": str(args.checkpoint),
         "variant": args.variant,
+        "gt_source": gt_source,
+        "tau_hi": tau_hi,
+        "tau_lo": tau_lo,
         "budget_frac": budget_frac,
         "num_frames": len(all_metrics),
         "num_empty_pred_frames": int(sum(r.get("empty_pred", 0) for r in all_metrics)),

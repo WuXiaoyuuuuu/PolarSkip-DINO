@@ -44,6 +44,13 @@ def main() -> None:
     parser.add_argument("--variant", choices=["full", "lite"], default=None, help="full (with PolarSkip) or lite")
     parser.add_argument("--steps", type=int, default=None)
     parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument(
+        "--exclude-trajs",
+        type=str,
+        nargs="*",
+        default=None,
+        help="Optional training trajectory IDs to hold out for readout selection (e.g. --exclude-trajs 116 127 138)",
+    )
     parser.add_argument("--output-dir", type=str, default=None)
     args = parser.parse_args()
 
@@ -65,7 +72,9 @@ def main() -> None:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     geom = RadarGeometry(device=device)
 
-    dataset = RadarHDDataset(data_root=data_root, split="train")
+    dataset = RadarHDDataset(data_root=data_root, split="train", exclude_trajs=args.exclude_trajs)
+    if args.exclude_trajs:
+        print(f"[Data] Excluded training trajectories {args.exclude_trajs} -> {len(dataset)} frames remaining")
     loader = DataLoader(
         dataset,
         batch_size=batch_size,

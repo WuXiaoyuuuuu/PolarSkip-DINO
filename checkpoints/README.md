@@ -6,7 +6,9 @@ Because PolarSkip-DINO keeps DINOv3-S/16 completely frozen, each released checkp
 
 Download the official **DINOv3 ViT-S/16** pretrained checkpoint (`dinov3_vits16_pretrain_lvd1689m-08c60483.pth`) from Meta's [facebookresearch/dinov3](https://github.com/facebookresearch/dinov3) repository under its license.
 
-## Released PolarSkip-DINO Weights (Upload to GitHub Releases / Hugging Face)
+## PolarSkip-DINO Weights (Release Schedule)
+
+Pretrained decoder checkpoints (`~9.7 MB` for Full, `~8.9 MB` for Lite) will be published via GitHub Releases upon paper acceptance. All training, evaluation, and latency scripts are self-contained and reproduce the reported metrics from scratch (~40 min on one RTX 4090 D GPU).
 
 | File | Variant | Dataset | Size | Paper Result |
 |---|---|---|---:|---|
