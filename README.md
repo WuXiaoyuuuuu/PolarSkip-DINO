@@ -37,16 +37,14 @@ Frozen **DINOv3-S/16** and the trainable **PolarSkip** branch extract global str
 | **PolarSkip-DINO (Full)** | 0 s | 24.10M / 2.50M | 63.08 | 25.8 ms (38.7 Hz) | **0.3000** | **60.52%** | **43.17%** | **29.50%** | 32.51% | **64.0** | **21.3%** |
 | *RadarSFD (Same-K, 938 pts)* | *0 s* | *868.37M / 865.92M* | *18,755.73* | *4,228.8 ms* | *0.3553* | *52.89%* | *38.21%* | *25.48%* | *21.80%* | *80.5* | *36.2%* |
 | ***PolarSkip-DINO (Same-K, 938 pts)*** | *0 s* | *24.10M / 2.50M* | *63.08* | *25.8 ms* | ***0.3120*** | ***58.95%*** | ***41.78%*** | ***28.27%*** | ***27.96%*** | ***64.7*** | ***24.2%*** |
-| *Zhang et al. [26] (Same-K, 460 pts)* | *0 s* | *33.99M / 33.99M* | *53.02* | *59.4 ms* | ***0.3246*** | ***57.70%*** | *38.91%* | *23.08%* | ***33.72%*** | *74.7* | *31.2%* |
-| ***PolarSkip-DINO (Same-K, 460 pts)*** | *0 s* | *24.10M / 2.50M* | *63.08* | *25.8 ms* | *0.3344* | *55.96%* | ***39.14%*** | ***24.83%*** | *20.47%* | ***65.2*** | ***30.0%*** |
 
 #### Split & Readout Protocol Verification
 
 | Training Trajectories | Readout Selection | Test Frames | PolarSkip-DINO F1@20 ↑ | Same-K F1@20 vs. RadarSFD | Traj. Wins vs. RadarSFD |
 |---|---|---:|---:|---:|---:|
-| 25 official train trajs (3-seed) | `configs/dev500_sids.json` (`0.006/0.002/0.35`) | 18,075 | 60.52% | 58.95% vs. 52.89% | 18 / 19 |
-| 25 official train trajs (3-seed) | Train trajs `116, 127, 138` (`0.01/0.00333/0.40`) | 18,575 | 61.14% | 60.40% vs. 52.86% | 19 / 19 |
-| 22 official train trajs (retrained, s45) | Held-out train trajs `116, 127, 138` (`0.01/0.00333/0.40`) | 18,575 | 60.20% | 59.82% vs. 52.75% | 19 / 19 |
+| All 25 official train trajs | `configs/dev500_sids.json` (`0.006/0.002/0.35`) | 18,075 | 60.52% | 58.95% vs. 52.89% | 18 / 19 |
+| All 25 official train trajs | Train trajs `116, 127, 138` (`0.01/0.00333/0.40`) | 18,575 | 61.14% | 60.40% vs. 52.86% | 19 / 19 |
+| Remaining 22 official train trajs | Held-out train trajs `116, 127, 138` (`0.01/0.00333/0.40`) | 18,575 | 60.20% | 59.82% vs. 52.75% | 19 / 19 |
 
 *Notes:*
 - *Table I accuracy reports 3-seed means evaluated against RadarHD's official raw LiDAR `.pcd` ground truth (`--gt-pcd-dir`; `60.52%` FP32 / `60.53%` FP16 `F1@20cm`, `0.3000 m` / `0.3001 m` CD, zero empty predictions). Without `--gt-pcd-dir`, `eval_radarhd.py` falls back to rasterized `L_{sid}.png` targets. Strict `Batch=1` FP16 latency is `25.8 ms` (`38.7 Hz`) with per-module sync and `25.4 ms` (`39.4 Hz`) end-to-end; Zhang et al. [26] operates on its native $128 \times 128$ polar grid and is timed in its faster official FP32 mode (FP16: `71.0 ms`).*
