@@ -22,8 +22,11 @@ from polarskip_dino import (
     PolarSkipDINO,
     RadarGeometry,
     compute_pointcloud_metrics,
+    compute_wall_patch_offsets,
     dual_tier_readout,
+    extract_gt_wall_patches,
     polar_lidar_to_points,
+    subsample_same_k,
 )
 from polarskip_dino.dataset import RadarHDDataset
 
@@ -80,10 +83,11 @@ def main() -> None:
     parser.add_argument(
         "--exclude-ids-json",
         type=str,
-        default=str(REPO_ROOT / "configs/dev500_sids.json"),
-        help="JSON list of held-out dev sample IDs to exclude (default: paper's 500 dev IDs -> 18,075 test frames)",
+        default=None,
+        help="Optional JSON list of sample IDs to exclude (default: None -> all 18,575 official test frames)",
     )
-    parser.add_argument("--include-all-test", action="store_true", help="Evaluate all 18,575 test frames without exclusion")
+    parser.add_argument("--same-k-ref-dir", type=str, default=None, help="Optional reference .pcd dir (pred_{sid}.pcd) for per-frame Same-K subsampling")
+    parser.add_argument("--wall-patches", action="store_true", help="Compute local wall centerline offset (c_off) and unsupported patch rate")
     parser.add_argument("--tau-hi", type=float, default=None, help="Override dual-tier main-pool threshold (default from config)")
     parser.add_argument("--tau-lo", type=float, default=None, help="Override dual-tier weak-band threshold (default from config)")
     parser.add_argument("--budget-frac", type=float, default=None, help="0.35 (default), 0.25 (compact), or 0.40 (train-val locked)")
@@ -125,8 +129,9 @@ def main() -> None:
         model = model.to(dtype=dtype).eval()
 
     exclude_ids = None
-    if not args.include_all_test and args.exclude_ids_json and Path(args.exclude_ids_json).is_file():
+    if args.exclude_ids_json and Path(args.exclude_ids_json).is_file():
         exclude_ids = json.loads(Path(args.exclude_ids_json).read_text(encoding="utf-8"))
+    same_k_ref_dir = Path(args.same_k_ref_dir) if args.same_k_ref_dir else None
     dataset = RadarHDDataset(data_root=data_root, split="test", exclude_ids=exclude_ids, max_samples=args.max_samples)
     print(
         f"[Eval] Loaded {len(dataset)} RadarHD test frames | checkpoint={Path(args.checkpoint).name} "
@@ -136,6 +141,7 @@ def main() -> None:
     t0 = time.monotonic()
     all_metrics = []
     per_traj = defaultdict(list)
+    wall_offsets, wall_unsup, wall_total = [], 0, 0
 
     for idx in range(len(dataset)):
         item = dataset[idx]
@@ -152,11 +158,20 @@ def main() -> None:
             max_points=int(rcfg["max_points"]),
             roi_mask=geom.m_roi_256_np,
         )
+        if same_k_ref_dir is not None:
+            ref_pts = load_pcd_xy(same_k_ref_dir / f"pred_{sid}.pcd")
+            pred_pts = subsample_same_k(pred_pts, min(len(pred_pts), len(ref_pts)), sample_id=sid)
         if gt_pcd_dir is not None:
             gt_pts = load_pcd_xy(gt_pcd_dir / f"120_{sid}_label.pcd")
         else:
             gt_pts = polar_lidar_to_points(item["lidar_u8"])
         m = compute_pointcloud_metrics(pred_pts, gt_pts, thresholds=(0.20, 0.10, 0.05), far_range_m=6.0)
+        if args.wall_patches and len(gt_pts) > 0:
+            patches = extract_gt_wall_patches(gt_pts, sid)
+            wall_total += len(patches)
+            offs, uns = compute_wall_patch_offsets(pred_pts, patches)
+            wall_offsets.extend(offs)
+            wall_unsup += uns
         if len(gt_pts) > 0:
             m["empty_pred"] = int(len(pred_pts) == 0)
             all_metrics.append(m)
@@ -180,21 +195,27 @@ def main() -> None:
         "num_cd_valid_frames": int(sum(1 for r in all_metrics if r.get("cd") is not None)),
         "pts": _mean(all_metrics, "pts"),
         "cd_m": _mean(all_metrics, "cd"),
+        "mhd_m": _mean(all_metrics, "mhd"),
         "pred_to_gt_m": _mean(all_metrics, "p2g"),
         "gt_to_pred_m": _mean(all_metrics, "g2p"),
         "f1_20cm": _mean(all_metrics, "f1_20cm"),
+        "precision_20cm": _mean(all_metrics, "p_20cm"),
         "f1_10cm": _mean(all_metrics, "f1_10cm"),
         "f1_5cm": _mean(all_metrics, "f1_5cm"),
         "recall_ge6m_present": _mean(all_metrics, "far_recall"),
         "num_trajectories": len(per_traj),
     }
+    if args.wall_patches:
+        summary["wall_patches_total"] = wall_total
+        summary["c_off_mm"] = float(np.median(wall_offsets) * 1000.0) if wall_offsets else None
+        summary["unsup_rate"] = float(wall_unsup / max(1, wall_total))
 
     print("\n=== RadarHD Evaluation Summary ===")
     print(
-        f"Frames={summary['num_frames']} | Pts={summary['pts']:.1f} | CD={summary['cd_m']:.4f} m "
-        f"(P->G={summary['pred_to_gt_m']:.4f}, G->P={summary['gt_to_pred_m']:.4f}) | "
-        f"F1@20={summary['f1_20cm']*100:.2f}% | F1@10={summary['f1_10cm']*100:.2f}% | "
-        f"F1@5={summary['f1_5cm']*100:.2f}% | >=6m_R={summary['recall_ge6m_present']*100:.2f}%"
+        f"Frames={summary['num_frames']} | Pts={summary['pts']:.1f} | CD={summary['cd_m']:.4f} m | "
+        f"MHD={summary['mhd_m']:.4f} m | F1@20={summary['f1_20cm']*100:.2f}% | "
+        f"F1@10={summary['f1_10cm']*100:.2f}% | F1@5={summary['f1_5cm']*100:.2f}% | "
+        f">=6m_R={summary['recall_ge6m_present']*100:.2f}%"
     )
     if args.output_json:
         Path(args.output_json).parent.mkdir(parents=True, exist_ok=True)

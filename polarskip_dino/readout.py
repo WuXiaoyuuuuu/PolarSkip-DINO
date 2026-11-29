@@ -54,7 +54,9 @@ def dual_tier_readout(
     n_weak = min(math.floor(weak_frac * budget_k), int(weak_idx.size)) if tau_lo < tau_hi else 0
     keep_main = budget_k - n_weak
 
-    if keep_main >= k0:
+    if keep_main <= 0:
+        sel_main = np.empty((0,), dtype=np.int64)
+    elif keep_main >= k0:
         sel_main = main_idx
     else:
         scores = p_roi[main_idx]

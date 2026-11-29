@@ -6,13 +6,13 @@
 
 ![PolarSkip-DINO Teaser](assets/fig1_teaser.png)
 
-PolarSkip-DINO reconstructs dense, LiDAR-like 2D point clouds from a **single 77 GHz mmWave radar frame** at **38.7 Hz (`25.8 ms`, FP16)** on a single RTX 4090 D GPU with only **2.50M trainable parameters**.
+PolarSkip-DINO reconstructs dense, LiDAR-like 2D point clouds from a **single 77 GHz mmWave radar frame** at **40.8 Hz (`24.5 ms` end-to-end FP16; `25.8 ms / 38.7 Hz` synced)** and **32.9 Hz (`30.4 ms` FP32)** on a single RTX 4090 D GPU (`Batch=1`) with **2.50M trainable parameters**.
 
 ### Highlights
-- **Frozen Visual Backbone + Isotropic Cartesian Decoding**: Transfers a completely frozen **DINOv3-S/16** encoder into a lightweight metric Cartesian U-Net decoder, avoiding range-dependent polar convolutional distortion.
-- **Lightweight PolarSkip Branch (`+0.19M` params)**: Preserves all 64 native azimuth bins with azimuth-dilated residual blocks (`dilation=(1, 2)`) to sharpen wall centerlines (`71.9 -> 64.0 mm`; `70.4 -> 61.5 mm` across 102,238 common-supported wall patches) and fine-tolerance alignment (`F1@5cm: 28.13% -> 29.50%`).
-- **Training-Free Dual-Tier Readout (`<1 ms` CPU)**: Reserves a fixed deterministic uniform-sampling quota over the weak-support probability band to recover distant (`≥6 m`) wall segments and enable single-parameter density control (`d = 0.35 -> 0.25`) without retraining.
-- **Real-Time & Compact**: Runs at **38.7 Hz** (`25.8 ms`) with **2.50M trainable parameters** (`24.10M` total, `63.08 GFLOPs`): **163.7× faster** than 50-step latent diffusion (`RadarSFD`) and **2.3× faster** than a 1-step consistency-distilled diffusion baseline (`Zhang et al. [26]`, `59.4 ms / 16.8 Hz`) with **13.6× fewer** trainable parameters.
+- **Frozen Visual Backbone + Isotropic Cartesian Decoding**: Transfers a completely frozen **DINOv3-S/16** encoder onto an isotropic metric Cartesian grid (`42.19 mm/cell`) via analytical inverse bilinear projection and fuses it inside a lightweight Cartesian U-Net decoder.
+- **Lightweight PolarSkip Branch (`+0.19M` params)**: Preserves all 64 native azimuth bins with azimuth-dilated residual blocks (`dilation=(1, 2)`) to tighten wall centerlines (`71.9 -> 63.8 mm`; `69.1 -> 56.0 mm` across `105,864` common-supported wall patches) and boost fine-tolerance alignment (`F1@5cm: 28.18% -> 29.56%`).
+- **Training-Free Dual-Tier Readout (`<1 ms` CPU)**: Reserves a deterministic uniform-sampling quota over the weak-support probability band to recover distant (`≥6 m`) wall segments and enable zero-retraining density control (`d = 0.35 -> 0.25`).
+- **Matched-Precision Real-Time Efficiency**: Runs at **40.8 Hz** (`24.5 ms`, FP16) / **32.9 Hz** (`30.4 ms`, FP32) with **2.50M trainable parameters** (`24.10M` total, `63.08 GFLOPs`): **1.95× faster** than single-step consistency-distilled diffusion (`Zhang et al. [26]`) at matched FP32 (**2.90×** at matched FP16) and **172.6× faster** than 50-step latent diffusion (`RadarSFD`).
 
 ---
 
@@ -20,40 +20,46 @@ PolarSkip-DINO reconstructs dense, LiDAR-like 2D point clouds from a **single 77
 
 ![PolarSkip-DINO Architecture](assets/fig2_architecture.png)
 
-Frozen **DINOv3-S/16** and the trainable **PolarSkip** branch extract global structural context and native local echo cues in parallel from a single $256 \times 64$ polar heatmap. Both feature streams map analytically via inverse bilinear projection onto an isotropic metric Cartesian grid ($42.19\ \text{mm/cell}$), fuse across scales in a lightweight Cartesian U-Net decoder in one forward pass, and convert to a 2D metric point cloud via sub-millisecond dual-tier probability readout.
+Frozen **DINOv3-S/16** and the trainable **PolarSkip** branch extract global structural context and native local echo cues in parallel from a single $256 \times 64$ polar heatmap. Both feature streams project analytically onto an isotropic metric Cartesian grid, fuse across scales in one forward pass, and convert to a 2D metric point cloud via sub-millisecond dual-tier probability readout.
+
+![Coordinate Mapping and Dual-Tier Readout Mechanism](assets/fig3_mechanism.png)
 
 ---
 
 ## Main Results
 
-### 1. RadarHD Benchmark (`18,075` Held-Out Test Frames, 19 Trajectories, Excluding `configs/dev500_sids.json`)
+### 1. RadarHD Benchmark (All `18,575` Official Test Frames, 19 Trajectories, Zero-Leakage Protocol)
 
-| Method | History | Params (Total / Trainable) | `bs=1` GFLOPs ↓ | `bs=1` Latency (FPS) | CD (m) ↓ | F1@20 ↑ | F1@10 ↑ | F1@5 ↑ | ≥6m Recall ↑ | $c_{\mathrm{off}}$ (mm) ↓ | unsup ↓ |
-|---|:---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| U-Net (Scratch) | 0 s | 1.93M / 1.93M | 36.88 | 6.6 ms (151.8 Hz) | 0.5938 | 37.10% | 25.67% | 16.26% | 9.58% | 68.9 | 59.6% |
-| RadarHD (41-frame) | 2.0 s | 17.51M / 17.51M | 54.54 | 18.4 ms (54.3 Hz) | 0.4593 | 47.79% | 34.65% | 23.72% | 22.28% | 72.6 | 42.0% |
-| RadarSFD (50-step, FP16) | 0 s | 868.37M / 865.92M | 18,755.73 | 4,228.8 ms (0.24 Hz) | 0.3552 | 52.90% | 38.22% | 25.50% | 21.82% | 80.5 | 36.1% |
-| Zhang et al. [26] (1-step CD) | 0 s | 33.99M / 33.99M | 53.02 | 59.4 ms (16.8 Hz) | 0.3248 | 57.63% | 38.92% | 23.13% | **33.43%** | 74.1 | 31.3% |
-| **PolarSkip-DINO (Full)** | 0 s | 24.10M / 2.50M | 63.08 | 25.8 ms (38.7 Hz) | **0.3000** | **60.52%** | **43.17%** | **29.50%** | 32.51% | **64.0** | **21.3%** |
-| *RadarSFD (Same-K, 938 pts)* | *0 s* | *868.37M / 865.92M* | *18,755.73* | *4,228.8 ms* | *0.3553* | *52.89%* | *38.21%* | *25.48%* | *21.80%* | *80.5* | *36.2%* |
-| ***PolarSkip-DINO (Same-K, 938 pts)*** | *0 s* | *24.10M / 2.50M* | *63.08* | *25.8 ms* | ***0.3120*** | ***58.95%*** | ***41.78%*** | ***28.27%*** | ***27.96%*** | ***64.7*** | ***24.2%*** |
+Readout hyperparameters are locked strictly on training-side validation trajectories (`116, 127, 138`) without touching any test frame. Main PolarSkip-DINO rows average three independent runs (seeds `43, 44, 45`).
 
-#### Split & Readout Protocol Verification
+| Method | History | Params (Total / Trainable) | GFLOPs ↓ | FP32 / FP16 Latency | CD (m) ↓ | MHD (m) ↓ | P@20 ↑ | F1@20 ↑ | F1@10 ↑ | F1@5 ↑ | ≥6m Rec. ↑ | $c_{\mathrm{off}}$ (mm) ↓ | unsup ↓ |
+|---|:---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| U-Net (Scratch)$^\dagger$ | 0 s | 1.93M / 1.93M | 36.88 | 6.6 ms / — | 0.5938 | — | — | 37.10% | 25.67% | 16.26% | 9.58% | 68.9 | 59.6% |
+| RadarHD (41-frame) | 2.0 s | 17.51M / 17.51M | 54.54 | 18.4 ms / — | 0.4587 | 0.5793 | 49.48% | 47.83% | 34.67% | 23.72% | 22.29% | 72.9 | 41.9% |
+| RadarSFD (50-step) | 0 s | 868.37M / 865.92M | 18,755.73 | — / 4,228.8 ms | 0.3546 | 0.4121 | 52.24% | 52.92% | 38.24% | 25.52% | 21.81% | 80.6 | 36.1% |
+| Zhang et al. [26] (1-step CD) | 0 s | 33.99M / 33.99M | 53.02 | 59.4 ms / 71.0 ms | 0.3228 | 0.3748 | 56.18% | 57.87% | 39.06% | 23.18% | **33.77%** | 74.3 | 31.0% |
+| **PolarSkip-DINO (Default)** | 0 s | 24.10M / 2.50M | 63.08 | 30.4 ms / 24.5 ms | **0.2997** | 0.3782 | 55.34% | 60.60±0.06% | 43.25% | 29.56±0.19% | 32.59% | 63.8±3.7 | **21.2%** |
+| **PolarSkip-DINO (Max-F1)** | 0 s | 24.10M / 2.50M | 63.08 | 30.4 ms / 24.5 ms | 0.3078 | **0.3738** | **59.07%** | **61.14±0.29%** | **43.87%** | **29.87±0.54%** | 26.62% | **63.7±3.5** | 25.8% |
+| *RadarSFD (Same-K, 942 pts)* | *0 s* | *868.37M / 865.92M* | *18,755.73* | *— / 4,228.8 ms* | *0.3546* | *0.4121* | *52.24%* | *52.92%* | *38.24%* | *25.51%* | *21.80%* | *80.6* | *36.1%* |
+| ***PolarSkip-DINO (Same-K, 942 pts)*** | *0 s* | *24.10M / 2.50M* | *63.08* | *30.4 / 24.5 ms* | ***0.3113*** | ***0.3832*** | ***55.35%*** | ***59.04±0.26%*** | ***41.87%*** | ***28.34±0.06%*** | ***28.04%*** | ***64.6*** | ***24.1%*** |
 
-| Training Trajectories | Readout Selection | Test Frames | PolarSkip-DINO F1@20 ↑ | Same-K F1@20 vs. RadarSFD | Traj. Wins vs. RadarSFD |
-|---|---|---:|---:|---:|---:|
-| All 25 official train trajs | `configs/dev500_sids.json` (`0.006/0.002/0.35`) | 18,075 | 60.52% | 58.95% vs. 52.89% | 18 / 19 |
-| All 25 official train trajs | Train trajs `116, 127, 138` (`0.01/0.00333/0.40`) | 18,575 | 61.14% | 60.40% vs. 52.86% | 19 / 19 |
-| Remaining 22 official train trajs | Held-out train trajs `116, 127, 138` (`0.01/0.00333/0.40`) | 18,575 | 60.20% | 59.82% vs. 52.75% | 19 / 19 |
+#### Zero-Leakage Split & Readout Verification (All `18,575` Official Test Frames)
+
+| Training Trajectories | Train-Side Readout Lock | Points | CD (m) ↓ | F1@20 ↑ | F1@5 ↑ | Same-K vs. RadarSFD | Traj. Wins |
+|---|---|---:|---:|---:|---:|---:|---:|
+| All 25 official train trajs | Min-CD (`0.006/0.002/0.35`) | 1,433 | 0.2997 | 60.60% | 29.56% | 59.04% vs. 52.92% | 18 / 19 |
+| All 25 official train trajs | Max-F1 (`0.010/0.00333/0.40`) | 1,096 | 0.3078 | 61.14% | 29.87% | 60.46% vs. 52.92% | 19 / 19 |
+| Remaining 22 train trajs | Held-out Min-CD (`0.006/0.002/0.35`) | 1,238 | 0.3022 | 60.73% | 29.04% | 59.64% vs. 52.92% | 19 / 19 |
+| Remaining 22 train trajs | Held-out Max-F1 (`0.010/0.00333/0.40`) | 924 | 0.3184 | 60.19% | 28.53% | 59.82% vs. 52.75% | 19 / 19 |
 
 *Notes:*
-- *Table I accuracy is evaluated against RadarHD's official LiDAR reference `.pcd` point clouds (`--gt-pcd-dir`, with `120_{sid}_label.pcd` files placed flat in the directory; without `--gt-pcd-dir`, `eval_radarhd.py` falls back to rasterized `L_{sid}.png` masks). The first two rows of the protocol table average three independent runs (`60.52%` FP32 / `60.53%` FP16 `F1@20cm`, `0.3000 m` / `0.3001 m` CD, zero empty predictions), while the 22-trajectory retrained row reports a single run. Strict `Batch=1` FP16 latency is `25.8 ms` (`38.7 Hz`) with per-module sync and `25.4 ms` (`39.4 Hz`) end-to-end; Zhang et al. [26] operates on its native $128 \times 128$ polar grid and is timed in its faster official FP32 mode (FP16: `71.0 ms`).*
-- *Matched-budget check vs. Zhang et al. [26] (per-frame downsampled to ~460 points): Zhang et al. yield higher coarse `F1@20cm` (`57.70%` vs. `55.96%`) and `≥6m` recall (`33.72%` vs. `20.47%`), while PolarSkip-DINO preserves higher fine-tolerance `F1@5cm` (`24.83%` vs. `23.08%`) and tighter wall centerline offset (`65.2` vs. `74.7 mm`).*
-- *Downstream trajectories (`traj_237`, `traj_230`): reduces adjacent-frame ICP translation error by **2.6–3.1×** (`2.21–3.13 cm` vs. `6.92–8.21 cm`) and lifts reference-pose 2D occupancy grid mapping IoU up to **43.5%** vs. `36.4%`.*
+- *Evaluated against RadarHD's official LiDAR `.pcd` ground truth (`--gt-pcd-dir` containing flat `120_{sid}_label.pcd` files across all `18,575` frames and `147,324` LiDAR wall patches). $^\dagger$U-Net reports the archived `18,075`-frame evaluation.*
+- *Same-K vs. Zhang et al. [26] (`460` pts/frame, 3-run average): Zhang et al. yield higher coarse `F1@20cm` (`57.87%` vs. `56.04%`) and `≥6m` recall (`33.77%` vs. `20.58%`), while PolarSkip-DINO retains higher fine-tolerance `F1@5cm` (`24.91%` vs. `23.18%`), lower wall centerline offset (`65.0` vs. `74.3 mm`), and fewer unsupported walls (`29.9%` vs. `31.0%`).*
+- *Downstream ICP across **all 19 test trajectories** (`1,900` frame pairs): PolarSkip-DINO reaches **2.09 cm / 0.34°** adjacent error (**4.5×** lower than RadarSFD `9.50 cm / 1.03°`, **5.5×** lower than Zhang et al. `11.56 cm / 1.24°`), and improves reference-pose occupancy mapping (`43.4%` IoU, `71.1%` recall on `traj_230`).*
 
 ![RadarHD Qualitative Reconstruction](assets/fig4_radarhd_qualitative.png)
 
-![Per-Trajectory Accuracy, ICP, and Runtime Breakdown](assets/fig5_quantitative_analysis.png)
+![Per-Trajectory Accuracy, Occupancy Map, and Runtime Breakdown](assets/fig5_quantitative_analysis.png)
 
 ### 2. Cross-Platform & Cross-Scene Generalization on ColoRadar (`300` Unseen Frames Across 3 Environments)
 
@@ -73,26 +79,28 @@ Frozen **DINOv3-S/16** and the trainable **PolarSkip** branch extract global str
 
 ```text
 PolarSkip-DINO/
-├── README.md                 # English documentation
-├── README_zh.md              # Simplified Chinese documentation
+├── README.md                            # English documentation
+├── README_zh.md                         # Simplified Chinese documentation
 ├── configs/
-│   ├── radarhd.yaml          # RadarHD training & dual-tier readout config
-│   ├── coloradar.yaml        # ColoRadar zero-shot & 3-fold LOBO config
-│   └── dev500_sids.json      # 500 dev sample IDs excluded from the 18,075 test split
+│   ├── radarhd.yaml                     # RadarHD zero-leakage training & readout config
+│   ├── coloradar.yaml                   # ColoRadar zero-shot & 3-fold LOBO config
+│   └── dev500_sids.json                 # Legacy 500-frame ID list (kept for compatibility only)
 ├── polarskip_dino/
-│   ├── geometry.py           # Exact cell-center polar <-> Cartesian grids
-│   ├── model.py              # Frozen DINOv3-S/16 + PolarSkip + Cartesian U-Net
-│   ├── loss.py               # ROI-normalized WBCE + Soft-Dice loss
-│   ├── readout.py            # Training-free continuous dual-tier budgeted readout
-│   ├── dataset.py            # RadarHD dataset_5 loader & ColoRadar slice_mid2 helper
-│   └── metrics.py            # CD, F1@20/10/5cm, and far-field recall
+│   ├── geometry.py                      # Exact cell-center polar <-> Cartesian grids
+│   ├── model.py                         # Frozen DINOv3-S/16 + PolarSkip + Cartesian U-Net
+│   ├── loss.py                          # ROI-normalized WBCE + linear Soft-Dice loss
+│   ├── readout.py                       # Training-free continuous dual-tier budgeted readout
+│   ├── dataset.py                       # RadarHD dataset_5 loader & ColoRadar slice_mid2 helper
+│   └── metrics.py                       # CD, MHD, P@20, F1@20/10/5cm, >=6m recall, wall-patch c_off
 ├── scripts/
-│   ├── train.py              # Train PolarSkip-DINO (Full or Lite)
-│   ├── eval_radarhd.py       # Evaluate on RadarHD test split
-│   ├── infer_single.py       # Single-frame inference & BEV visualization
-│   └── benchmark_latency.py  # Strict Batch=1 end-to-end latency profiler
-├── checkpoints/              # Place downloaded .pth weights here (gitignored)
-├── assets/                   # Publication figures
+│   ├── train.py                         # Train PolarSkip-DINO (Full or Lite)
+│   ├── eval_radarhd.py                  # Full 18,575-frame RadarHD evaluator (+ Same-K & wall patches)
+│   ├── eval_downstream_icp_mapping.py   # All-19-trajectory ICP registration & 2D occupancy mapping
+│   ├── eval_coloradar.py                # ColoRadar zero-shot & 3-fold LOBO evaluator
+│   ├── infer_single.py                  # Single-frame inference & BEV visualization
+│   └── benchmark_latency.py             # Strict Batch=1 matched-precision FP32/FP16 profiler
+├── checkpoints/                         # Pretrained decoder weights (released upon acceptance)
+├── assets/                              # Publication figures (Fig. 1–6)
 └── requirements.txt
 ```
 
@@ -106,7 +114,7 @@ conda activate polarskip
 pip install -r requirements.txt
 ```
 
-Clone Meta's official [DINOv3](https://github.com/facebookresearch/dinov3) repository (or let `torch.hub` fetch it) and obtain the `dinov3_vits16_pretrain_lvd1689m-08c60483.pth` weights. See [`checkpoints/README.md`](checkpoints/README.md) for our lightweight `9.7 MB` decoder weights.
+Clone Meta's official [DINOv3](https://github.com/facebookresearch/dinov3) repository (or let `torch.hub` fetch it) and obtain `dinov3_vits16_pretrain_lvd1689m-08c60483.pth`. Pretrained lightweight decoder checkpoints (`9.7 MB`) will be released upon acceptance (see [`checkpoints/README.md`](checkpoints/README.md)).
 
 ---
 
@@ -122,9 +130,9 @@ python scripts/infer_single.py \
   --dinov3-repo /path/to/dinov3 \
   --out-prefix outputs/demo_232_354
 ```
-For **Compact Mode** (zero retraining, ~20.8% fewer points), pass `--budget-frac 0.25`.
+For **Compact Mode** (zero retraining, ~22% fewer points), pass `--budget-frac 0.25`.
 
-### 2. Evaluate on RadarHD (`18,075` Test Frames)
+### 2. Evaluate on All `18,575` Official RadarHD Test Frames
 ```bash
 python scripts/eval_radarhd.py \
   --config configs/radarhd.yaml \
@@ -133,11 +141,11 @@ python scripts/eval_radarhd.py \
   --dino-weights /path/to/dinov3_vits16_pretrain_lvd1689m-08c60483.pth \
   --dinov3-repo /path/to/dinov3 \
   --checkpoint checkpoints/polarskip_dino_radarhd_seed45.pth \
-  --exclude-ids-json configs/dev500_sids.json \
+  --wall-patches \
   --precision fp16 \
-  --output-json outputs/radarhd_eval.json
+  --output-json outputs/radarhd_eval_18575.json
 ```
-Omit `--gt-pcd-dir` to evaluate directly against rasterized `L_{sid}.png` masks in `dataset_5`. To reproduce the strict 22-trajectory training-side split (`60.20%` on all `18,575` official test frames), pass `--exclude-trajs 116 127 138` to `scripts/train.py`, and `--include-all-test --tau-hi 0.01 --tau-lo 0.00333 --budget-frac 0.40` to `scripts/eval_radarhd.py`.
+Add `--same-k-ref-dir /path/to/baseline_pcds` for paired per-frame Same-K evaluation, or `--tau-hi 0.01 --tau-lo 0.00333 --budget-frac 0.40` for the Max-F1 readout lock.
 
 ### 3. Train from Scratch (~40 min on a Single GPU)
 ```bash
@@ -149,8 +157,9 @@ python scripts/train.py \
   --variant full \
   --seed 45
 ```
+Pass `--exclude-trajs 116 127 138` to reproduce the held-out 22-trajectory training split.
 
-### 4. Benchmark Strict `Batch=1` Latency (FP16)
+### 4. Benchmark Matched-Precision `Batch=1` Latency (FP32 / FP16)
 ```bash
 python scripts/benchmark_latency.py \
   --dino-weights /path/to/dinov3_vits16_pretrain_lvd1689m-08c60483.pth \
@@ -158,6 +167,12 @@ python scripts/benchmark_latency.py \
   --checkpoint checkpoints/polarskip_dino_radarhd_seed45.pth \
   --radar-dir /path/to/RadarHD/dataset_5/test/radar \
   --precision fp16
+```
+
+### 5. Downstream All-19-Trajectory ICP & ColoRadar Evaluation
+```bash
+python scripts/eval_downstream_icp_mapping.py --help
+python scripts/eval_coloradar.py --help
 ```
 
 ---
