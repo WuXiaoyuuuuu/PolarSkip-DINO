@@ -1,6 +1,6 @@
 # Default RadarHD configuration for PolarSkip-DINO (Full / Lite)
-# Zero-leakage evaluation evaluates all 18,575 official test frames across 19 trajectories.
-# Readout hyperparameters below are locked strictly on training-side validation trajectories {116, 127, 138}.
+# Evaluates all 18,575 official test frames across 19 independent test trajectories.
+# Readout hyperparameters below are selected strictly on training-side trajectories {116, 127, 138}.
 
 data:
   radarhd_root: "/path/to/RadarHD/dataset_5"
@@ -22,8 +22,7 @@ train:
   output_dir: "outputs/radarhd_full"
 
 readout:
-  # Min-CD operating point locked on train-side trajectories {116, 127, 138}
-  # Use tau_hi=0.010, tau_lo=0.00333, budget_frac=0.40 for the Max-F1 operating point
+  # Selected strictly on training-side trajectories {116, 127, 138}
   # Use budget_frac=0.25 for zero-retraining Compact Mode
   tau_hi: 0.006
   tau_lo: 0.002
