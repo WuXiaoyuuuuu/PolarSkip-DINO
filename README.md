@@ -35,7 +35,7 @@ Readout hyperparameters are selected strictly on three held-out training traject
 | Method | History | Params (Total / Trainable) | GFLOPs ↓ | Latency (FPS) ↓ | Points | CD (m) ↓ | F1@20 ↑ | F1@10 ↑ | F1@5 ↑ | ≥6m Recall ↑ | $c_{\mathrm{off}}$ (mm) ↓ | unsup ↓ |
 |---|:---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Bilinear | 0 s | — | — | — | 3,706 | 0.6189 | 29.06% | 17.44% | 10.19% | — | — | — |
-| U-Net (Scratch) | 0 s | 1.93M / 1.93M | 36.88 | 6.6 ms (151.8 Hz) | 690 | 0.5938 | 37.10% | 25.67% | 16.26% | 9.58% | 68.9 | 59.6% |
+| U-Net (Scratch) | 0 s | 1.93M / 1.93M | 36.88 | 6.6 ms (151.8 Hz) | 689 | 0.5937 | 37.09% | 25.66% | 16.26% | 9.57% | 68.9 | 59.6% |
 | RadarHD (41-frame) | 2.0 s | 17.51M / 17.51M | 54.54 | 18.4 ms (54.3 Hz) | 1,761 | 0.4587 | 47.83% | 34.67% | 23.72% | 22.29% | 72.9 | 41.9% |
 | RadarSFD (50-step) | 0 s | 868.37M / 865.92M | 18,755.73 | 4,228.8 ms (0.24 Hz) | 945 | 0.3546 | 52.92% | 38.24% | 25.52% | 21.81% | 80.6 | 36.1% |
 | Zhang et al. [26] (1-step CD) | 0 s | 33.99M / 33.99M | 53.02 | 59.4 ms (16.8 Hz) | 460 | 0.3228 | 57.87% | 39.06% | 23.18% | 33.77% | 74.3 | 31.0% |
@@ -53,10 +53,12 @@ Readout hyperparameters are selected strictly on three held-out training traject
 
 | Method | Adj. ICP ↓ | Stride-2 ICP ↓ | Self-Pose ATE (m) ↓ | Map IoU ↑ | Map P / R ↑ |
 |---|---:|---:|---:|---:|---:|
-| Raw Radar | — | — | — | 24.6% | 32.5% / 49.1% |
+| Raw Radar* | 0.97 cm / 0.21° | 2.00 cm / 0.46° | 0.311 | 24.6% | 32.5% / 49.1% |
 | RadarSFD [8] | 9.50 cm / 1.03° | 10.78 cm / 1.19° | 0.715 | 30.8% | **54.1%** / 39.8% |
 | Zhang et al. [26] | 11.56 cm / 1.24° | 12.07 cm / 1.37° | 0.767 | 34.7% | 50.5% / 55.3% |
 | **PolarSkip-DINO** | **2.02 cm / 0.33°** | **3.80 cm / 0.57°** | **0.453** | **37.8%** | 44.5% / **66.9%** |
+
+*Note: Raw Radar\* is a non-learned raw-echo reference (low ICP jitter, but severe multipath clutter limits map precision to 32.5% and IoU to 24.6%); bold marks the best learned method. ICP columns evaluate 1,900 sampled consecutive frame pairs spanning all 19 trajectories (≥99.95% convergence for all learned methods; 100% for PolarSkip-DINO); self-pose ATE and 0.10 m occupancy mapping chain each method's own ICP poses over 120 frames per trajectory (2,280 frames total, hit count ≥5).*
 
 ![Per-Trajectory Accuracy, Sequential ICP, and Runtime Breakdown](assets/fig5_quantitative_analysis.png)
 
