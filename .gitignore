@@ -6,6 +6,7 @@ __pycache__/
 
 # Model weights, datasets, and runtime outputs
 checkpoints/*.pth
+!checkpoints/polarskip_dino_radarhd_seed45.pth
 checkpoints/*.pt
 checkpoints/*.safetensors
 data/
